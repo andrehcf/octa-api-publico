@@ -1659,9 +1659,25 @@
     linhas = linhas || [];
     cob = cob || {};
     const grao = cob.grao || "dia";
-    const rotulo = (iso) => (grao === "mes" ? KPIS.fmtMes(iso)
-                           : grao === "semana" ? `sem ${KPIS.fmtDiaCurto(iso)}`
-                           : KPIS.fmtDiaCurto(iso));
+    // Rótulo do eixo. Na SEMANA vai o intervalo ("02–08/11"), não só o começo: "sem 02/11"
+    // deixava o leitor adivinhando onde a semana termina. Dia e mês se explicam sozinhos e
+    // ficam curtos no eixo — para os três, o intervalo exato vai no título do tooltip, que
+    // é também onde aparece que o primeiro e o último balde costumam ser PARCIAIS.
+    // `ini`/`fim` vêm da RPC já cortados pelo período; o || bucket é o resguardo para uma
+    // resposta em cache anterior a esta versão.
+    const dm = (iso) => KPIS.fmtDiaCurto(iso);              // "2026-11-02" → "02/11"
+    const pontas = (r) => [r.ini || r.bucket, r.fim || r.bucket];
+    const intervalo = (r) => {
+      const [ini, fim] = pontas(r);
+      if (ini === fim) return dm(ini);
+      // Mesmo mês: escreve o mês uma vez só ("02–08/11"); virada de mês: por extenso.
+      return ini.slice(5, 7) === fim.slice(5, 7)
+        ? `${ini.slice(8, 10)}–${dm(fim)}`
+        : `${dm(ini)}–${dm(fim)}`;
+    };
+    const rotulo = (r) => (grao === "mes" ? KPIS.fmtMes(r.bucket)
+                         : grao === "semana" ? intervalo(r)
+                         : dm(r.bucket));
 
     // Os dois filtros que mexem no recorte de forma não óbvia. O de Fechamento morde fundo
     // aqui: quase todo ticket com o campo respondido está em "Pendente" (aberto).
@@ -1698,7 +1714,7 @@
     novoChart("chartTktEscalado", {
       type: "bar",
       data: {
-        labels: linhas.map((r) => rotulo(r.bucket)),
+        labels: linhas.map(rotulo),
         datasets: [
           // 0 → null: barra de altura zero não tem número para mostrar, e o rótulo "0"
           // empilhado em cima do outro segmento só suja a leitura.
@@ -1735,6 +1751,13 @@
         o.plugins.tooltip = {
           mode: "index", intersect: false,
           callbacks: {
+            // Título = o intervalo que a barra realmente cobre. No primeiro e no último
+            // balde ele é menor que o grão (o período corta no meio), e é assim que o
+            // leitor descobre que "Ago/26" ali são só os últimos dias de agosto.
+            title: (items) => {
+              const [ini, fim] = pontas(linhas[items[0].dataIndex]);
+              return ini === fim ? dm(ini) : `${dm(ini)} a ${dm(fim)}`;
+            },
             label: (c) => (c.dataset.yAxisID === "y1"
               ? `Taxa: ${KPIS.fmtPct(c.parsed.y || 0, 1)}`
               : `${c.dataset.label}: ${KPIS.fmtInt(c.parsed.y || 0)}`),
