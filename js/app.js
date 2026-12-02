@@ -1258,6 +1258,8 @@
     renderTktPeso(painel.por_peso, painel.peso_cobertura, t);
     // Volume e vida por Serviço N2 (barra horizontal; '(sem serviço)' fica fora do gráfico)
     renderTktServico(painel.por_servico, t);
+    // Escalado errado: taxa de escalonamento indevido do N1 p/ o N2 (campo manual, nov/2026)
+    renderTktEscalado(painel.por_escalado, painel.escalado_cobertura, t);
 
     // Ranking de analistas
     $("tabelaTktRanking").querySelector("tbody").innerHTML = ranking.map((r) => `
@@ -1590,6 +1592,136 @@
         },
       },
       plugins: [rotuloBarraH],
+    });
+  }
+
+  // ── Escalado errado (escalonamento indevido do N1 para o N2) ──
+  // Checkbox manual do Octadesk (custom_field 'escalado_errado' → agg_tickets_fato). TRÊS
+  // estados: Sim, Não e NÃO RESPONDIDO — que hoje é a esmagadora maioria, porque o campo
+  // entrou em nov/2026 (59 respondidos em 4.571 tickets na janela, medido 02/12). Daí as
+  // duas decisões do card:
+  //   • a TAXA é sim / RESPONDIDOS — sobre o total daria sempre ~0 e esconderia o problema;
+  //   • a COBERTURA vai escrita embaixo do gráfico, senão a taxa mente por omissão.
+  // Barra empilhada = volume respondido (errou / acertou); linha no eixo da DIREITA = a taxa.
+  // Bucket com menos de ESCALADO_N_MIN respostas vira TRIÂNGULO na linha: com n=1 a taxa
+  // salta de 0 a 100 e não quer dizer nada. O grão (dia/semana/mês) vem do servidor, em
+  // cob.grao, e acompanha o tamanho do período.
+  const COR_ESC_SIM = "#f87171";    // vermelho — escalou errado
+  const COR_ESC_NAO = "#34d399";    // verde — a mesma de "Fechados"
+  const COR_ESC_TAXA = "#fbbf24";   // âmbar — a linha da taxa
+  const ESCALADO_N_MIN = 10;        // mesmo corte de Peso e Serviço N2
+  const ESC_GRAO_TXT = { dia: "por dia", semana: "por semana", mes: "por mês" };
+
+  function renderTktEscalado(linhas, cob, t) {
+    if (!$("chartTktEscalado")) return;
+    const stats = $("statsTktEscalado"), sub = $("subTktEscalado");
+    const int = (x) => KPIS.fmtInt(x || 0);
+    const vazio = (msg) => {
+      novoChart("chartTktEscalado", {
+        type: "bar", data: { labels: [], datasets: [] },
+        options: { responsive: true, maintainAspectRatio: false,
+                   plugins: { legend: { display: false }, tooltip: { enabled: false } },
+                   scales: { x: { display: false }, y: { display: false } } },
+      });
+      if (stats) stats.textContent = msg;
+    };
+
+    // undefined (≠ []) = JSON guardado por uma versão ANTERIOR do site: os params da RPC não
+    // mudaram, então sem o bump do ?v= o cache serve a resposta velha, sem por_escalado.
+    if (linhas === undefined) {
+      vazio("Recarregue a página (Ctrl+F5) — resposta em cache de uma versão anterior.");
+      return;
+    }
+    linhas = linhas || [];
+    cob = cob || {};
+    const grao = cob.grao || "dia";
+    const rotulo = (iso) => (grao === "mes" ? KPIS.fmtMes(iso)
+                           : grao === "semana" ? `sem ${KPIS.fmtDiaCurto(iso)}`
+                           : KPIS.fmtDiaCurto(iso));
+
+    // Os dois filtros que mexem no recorte de forma não óbvia. O de Fechamento morde fundo
+    // aqui: quase todo ticket com o campo respondido está em "Pendente" (aberto).
+    const avisos = [];
+    if (t.porFechamento) avisos.push("modo <b>Fechamento</b>: quase todo ticket com o campo respondido ainda está ABERTO, então o recorte encolhe muito");
+    if ((t.statuses || []).length) avisos.push("filtro de <b>Status</b> ativo");
+    if (sub) sub.innerHTML = `Tickets N2 com o campo respondido, ${ESC_GRAO_TXT[grao] || ""} · a linha é a taxa sobre os respondidos`
+      + (avisos.length ? ` — ${avisos.join(" · ")}` : "");
+
+    if (!linhas.length) {
+      vazio("Nenhum ticket N2 com \"Escalado errado\" respondido no recorte — o campo é opcional e entrou em nov/2026; amplie o período");
+      return;
+    }
+
+    // Cobertura tirada do próprio dado (nunca cravada no HTML): o campo é manual e a cobertura
+    // sobe sozinha conforme o time adota. 'nos_forms' = tickets dos formulários que de fato
+    // usam o campo, que é o denominador honesto do preenchimento.
+    if (stats) {
+      const resp = Number(cob.respondidos) || 0;
+      const sim = Number(cob.sim) || 0;
+      const nosForms = Number(cob.nos_forms) || 0;
+      const forms = Array.isArray(cob.forms) ? cob.forms : [];
+      stats.innerHTML = `Escalonamento indevido em <b>${int(sim)}</b> de <b>${int(resp)}</b> respondidos `
+        + `(<b>${KPIS.fmtPct(resp ? 100 * sim / resp : 0, 1)}</b>) · campo respondido em <b>${int(resp)}</b> `
+        + `de <b>${int(nosForms)}</b> tickets dos formulários que o usam `
+        + `(<b>${KPIS.fmtPct(nosForms ? 100 * resp / nosForms : 0, 1)}</b>)`
+        + (forms.length ? ` · ${forms.map(esc).join(" · ")}` : "")
+        + (resp < ESCALADO_N_MIN ? " · ⚠ amostra pequena no recorte" : "");
+    }
+
+    const baixa = (r) => (Number(r.respondidos) || 0) < ESCALADO_N_MIN;
+    const maxPct = linhas.reduce((a, r) => Math.max(a, Number(r.pct_sim) || 0), 0);
+
+    novoChart("chartTktEscalado", {
+      type: "bar",
+      data: {
+        labels: linhas.map((r) => rotulo(r.bucket)),
+        datasets: [
+          { label: "Escalado errado", data: linhas.map((r) => Number(r.sim) || 0),
+            backgroundColor: COR_ESC_SIM, borderRadius: 4, maxBarThickness: 46 },
+          { label: "Escalado certo", data: linhas.map((r) => Number(r.nao) || 0),
+            backgroundColor: COR_ESC_NAO, borderRadius: 4, maxBarThickness: 46 },
+          // Linha por ÚLTIMO no array: em gráfico misto o último dataset desenha por cima.
+          { label: "Taxa", type: "line", yAxisID: "y1",
+            data: linhas.map((r) => Number(r.pct_sim) || 0),
+            borderColor: COR_ESC_TAXA, backgroundColor: COR_ESC_TAXA,
+            borderWidth: 2, tension: 0.3,
+            pointStyle: linhas.map((r) => (baixa(r) ? "triangle" : "circle")),
+            pointRadius: linhas.map((r) => (baixa(r) ? 6 : 3)) },
+        ],
+      },
+      options: (() => {
+        // Eixo da ESQUERDA = contagem (empilhada); da DIREITA = a taxa. O suggestedMax do y1
+        // acompanha o pico (não trava em 100), senão com taxa de 11 por cento a linha fica
+        // rasteira no fundo e não se lê movimento nenhum.
+        const o = opts({
+          x: { stacked: true, grid: { color: GRID }, ticks: { color: CHART_TEXT, font: { size: 11 } } },
+          y: { stacked: true, beginAtZero: true, grace: "18%", position: "left",
+               grid: { color: GRID }, ticks: { precision: 0, color: CHART_TEXT } },
+          y1: { position: "right", beginAtZero: true,
+                suggestedMax: Math.min(100, Math.max(10, Math.ceil(maxPct * 1.4))),
+                grid: { display: false },
+                ticks: { color: COR_ESC_TAXA, font: { size: 10 }, callback: (v) => `${v}%` } },
+        }, true);
+        // Legenda NATIVA (sem generateLabels próprio) — então não precisa de fontColor por
+        // item; o `color` de labels basta e acompanha o tema.
+        o.plugins.legend = { display: true, position: "top",
+          labels: { boxWidth: 12, color: CHART_TEXT, font: { size: 11 } } };
+        o.plugins.tooltip = {
+          mode: "index", intersect: false,
+          callbacks: {
+            label: (c) => (c.dataset.yAxisID === "y1"
+              ? `Taxa: ${KPIS.fmtPct(c.parsed.y || 0, 1)}`
+              : `${c.dataset.label}: ${KPIS.fmtInt(c.parsed.y || 0)}`),
+            afterBody: (items) => {
+              const r = linhas[items[0].dataIndex];
+              const l = [`Respondidos: ${int(r.respondidos)}`];
+              if (baixa(r)) l.push(`⚠ amostra pequena (${int(r.respondidos)}): a taxa pula com 1 ticket`);
+              return l;
+            },
+          },
+        };
+        return o;
+      })(),
     });
   }
 

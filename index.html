@@ -628,6 +628,25 @@
       </div>
     </div>
 
+    <!-- Escalado errado: taxa de escalonamento indevido do N1 para o N2. Campo manual NOVO
+         (nov/2026), respondido em ~1 de cada 100 tickets N2 — por isso a taxa é sobre os
+         RESPONDIDOS e a cobertura vai escrita embaixo do gráfico. Barra = volume respondido,
+         linha (eixo da direita) = a taxa; triângulo na linha = amostra abaixo de 10. -->
+    <div class="chart-grid full">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Escalado errado (N2)
+              <span class="kpi-info" tabindex="0" data-tip="<b>Com que frequência o N1 escala para o N2 o que não devia.</b> Cada barra é o volume de tickets N2 em que o campo <b>Escalado errado</b> foi respondido, partido em <b>escalado errado</b> (vermelho) e <b>escalado certo</b> (verde). A linha âmbar, no eixo da direita, é a <b>taxa</b> de escalonamento indevido.<br><br><b>O denominador é o que mais importa aqui:</b> a taxa é sobre os tickets <b>respondidos</b>, não sobre todos os tickets N2. O campo é de preenchimento <b>opcional e manual</b>, e só existe nos formulários <code>(N2/CP)</code> e <code>(N2/DD) Ticket N1 para N2</code> — a linha embaixo do gráfico diz em quantos ele foi respondido. Tomar a taxa sobre o total daria sempre perto de zero e esconderia o problema.<br><br><b>Leia com estes limites:</b><br>• O campo <b>entrou em nov/2026</b>: período anterior aparece vazio por falta de PREENCHIMENTO, não por ausência de erro.<br>• Ponto em <b>triângulo</b> = menos de 10 respostas no intervalo. Com tão poucas, a taxa salta de 0% a 100% com um ticket só — olhe a barra, não a linha.<br>• O <b>grão</b> acompanha o período escolhido (dia, semana ou mês); o subtítulo diz qual está em uso.<br>• <b>Não</b> há como saber QUEM escalou: o ticket não guarda o analista de origem (o solicitante dos tickets N2 mistura analista interno e cliente final). O card mede volume e taxa, nunca pessoas.<br><br>O bloco segue os filtros da barra. No modo <b>Fechamento</b> ele encolhe muito, porque quase todo ticket com o campo respondido ainda está aberto — o subtítulo avisa.">i</span>
+            </div>
+            <div class="card-subtitle" id="subTktEscalado">Tickets N2 com o campo respondido · a linha é a taxa sobre os respondidos</div>
+          </div>
+        </div>
+        <div class="chart-wrap tall"><canvas id="chartTktEscalado"></canvas></div>
+        <div class="dist-stats" id="statsTktEscalado"></div>
+      </div>
+    </div>
+
     <div class="chart-grid two-one">
       <div class="card analista-hide">
         <div class="card-header">
@@ -951,11 +970,11 @@
   </div>
 </div>
 
-<script src="js/config.js?v=116"></script>
-<script src="js/kpis.js?v=116"></script>
-<script src="js/cache.js?v=116"></script>
-<script src="js/api.js?v=116"></script>
-<script src="js/app.js?v=116"></script>
+<script src="js/config.js?v=117"></script>
+<script src="js/kpis.js?v=117"></script>
+<script src="js/cache.js?v=117"></script>
+<script src="js/api.js?v=117"></script>
+<script src="js/app.js?v=117"></script>
 <script>
   /* Alternador de tema — escreve data-theme no <html>, persiste em localStorage
      e avisa o app (onThemeChange) para re-renderizar os gráficos. */
