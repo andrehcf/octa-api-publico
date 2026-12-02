@@ -148,6 +148,11 @@
       chart.data.datasets.forEach((ds, di) => {
         const meta = chart.getDatasetMeta(di);
         if (!meta || meta.hidden || !meta.data) return;
+        // Gráfico MISTO (barra + linha, como o card "Escalado errado"): a linha tem o
+        // rotuloPontos dela. Sem esta guarda, o valor da linha sairia aqui como se fosse
+        // contagem de barra — e `bar.base` não existe em ponto, então cairia sempre no
+        // ramo "não cabe". Em gráfico só de barras, meta.type é 'bar' e nada muda.
+        if (meta.type && meta.type !== "bar") return;
         meta.data.forEach((bar, i) => {
           // Cor POR BARRA: quando backgroundColor é array (semanas parciais), ler do dataset
           // daria a string inteira e o contraste sairia errado em todas as barras.
@@ -235,6 +240,17 @@
     afterDatasetsDraw(chart, _args, opcoes) {
       const max = (opcoes && opcoes.maxPontos) || 12;
       if ((chart.data.labels || []).length > max) return;
+      // `fmt` troca a formatação (p/ % ou duração), como no rotuloDentroBarra; sem ela,
+      // inteiro — que é o que a evolução diária espera.
+      const fmt = (opcoes && opcoes.fmt) || ((v) => Math.round(v).toLocaleString("pt-BR"));
+      const ehLinha = (di) => {
+        const m = chart.getDatasetMeta(di);
+        return !!m && (!m.type || m.type === "line");
+      };
+      // Com UMA linha só (gráfico misto), nada em cima dela p/ encavalar: o rótulo vai
+      // sempre ACIMA. Com duas ou mais, mantém o alternado — que é o que impede os números
+      // de se encavalarem quando as séries se aproximam.
+      const umaLinha = chart.data.datasets.filter((_, di) => ehLinha(di)).length === 1;
       const ctx = chart.ctx;
       ctx.save();
       ctx.font = "700 10px system-ui, -apple-system, sans-serif";
@@ -242,12 +258,18 @@
       chart.data.datasets.forEach((ds, di) => {
         const meta = chart.getDatasetMeta(di);
         if (!meta || meta.hidden || !meta.data) return;
+        // Gráfico MISTO: as barras têm o rotuloDentroBarra delas (ver a guarda gêmea lá).
+        if (!ehLinha(di)) return;
+        const acima = umaLinha || di === 0;
         ctx.fillStyle = ds.borderColor || "#e6ebf5";
-        ctx.textBaseline = di === 0 ? "bottom" : "top";
         meta.data.forEach((pt, i) => {
           const v = ds.data[i];
           if (v == null) return;
-          ctx.fillText(Math.round(v).toLocaleString("pt-BR"), pt.x, pt.y + (di === 0 ? -7 : 9));
+          // Ponto colado no TOPO da área (taxa de 100%, pico da série): o rótulo acima
+          // sairia do gráfico e pisaria na legenda — então ele desce para dentro.
+          const cima = acima && (pt.y - 12) > chart.chartArea.top;
+          ctx.textBaseline = cima ? "bottom" : "top";
+          ctx.fillText(fmt(v), pt.x, pt.y + (cima ? -7 : 9));
         });
       });
       ctx.restore();
@@ -1608,7 +1630,9 @@
   // cob.grao, e acompanha o tamanho do período.
   const COR_ESC_SIM = "#f87171";    // vermelho — escalou errado
   const COR_ESC_NAO = "#34d399";    // verde — a mesma de "Fechados"
-  const COR_ESC_TAXA = "#fbbf24";   // âmbar — a linha da taxa
+  const COR_ESC_TAXA = "#d97706";   // âmbar ESCURO — a linha da taxa e os rótulos dela.
+  // Não é o #fbbf24 dos outros gráficos de propósito: lá o âmbar é PREENCHIMENTO de barra,
+  // aqui vira TEXTO fino (o valor da taxa), e o tom claro some no fundo branco do tema claro.
   const ESCALADO_N_MIN = 10;        // mesmo corte de Peso e Serviço N2
   const ESC_GRAO_TXT = { dia: "por dia", semana: "por semana", mes: "por mês" };
 
@@ -1676,9 +1700,11 @@
       data: {
         labels: linhas.map((r) => rotulo(r.bucket)),
         datasets: [
-          { label: "Escalado errado", data: linhas.map((r) => Number(r.sim) || 0),
+          // 0 → null: barra de altura zero não tem número para mostrar, e o rótulo "0"
+          // empilhado em cima do outro segmento só suja a leitura.
+          { label: "Escalado errado", data: linhas.map((r) => Number(r.sim) || null),
             backgroundColor: COR_ESC_SIM, borderRadius: 4, maxBarThickness: 46 },
-          { label: "Escalado certo", data: linhas.map((r) => Number(r.nao) || 0),
+          { label: "Escalado certo", data: linhas.map((r) => Number(r.nao) || null),
             backgroundColor: COR_ESC_NAO, borderRadius: 4, maxBarThickness: 46 },
           // Linha por ÚLTIMO no array: em gráfico misto o último dataset desenha por cima.
           { label: "Taxa", type: "line", yAxisID: "y1",
@@ -1720,8 +1746,17 @@
             },
           },
         };
+        // Números na tela: contagem dentro de cada segmento da barra, taxa em cima do ponto
+        // da linha. maxPontos 20 cobre o pior caso do grão automático (período de 14 dias =
+        // 15 barras); acima disso o rótulo da linha se cala sozinho, p/ não virar borrão.
+        // Taxa ZERO não ganha rótulo: na maior parte dos intervalos ela é 0 e uma fileira
+        // de "0,0%" só suja o gráfico e briga com o número da barra, que ali é o que
+        // interessa. String vazia = o plugin não escreve nada (a linha continua inteira).
+        o.plugins.rotuloPontos = { maxPontos: 20,
+          fmt: (v) => (v > 0 ? KPIS.fmtPct(v, v < 10 ? 1 : 0) : "") };
         return o;
       })(),
+      plugins: [rotuloDentroBarra, rotuloPontos],
     });
   }
 
