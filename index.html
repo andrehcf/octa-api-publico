@@ -647,6 +647,26 @@
       </div>
     </div>
 
+    <!-- Escalado errado por MÊS: o histórico que acumula. Lê agg_tickets_escalado_mes (tabela
+         própria, fora da janela de 100 dias de agg_tickets_fato), por isso é o único card da
+         aba que NÃO segue período nem filtros — o subtítulo e o tooltip dizem isso, senão o
+         primeiro filtro que não mexer no gráfico vira suspeita de bug. Barra = volume
+         respondido; linha (eixo da direita) = taxa; triângulo = amostra ou cobertura baixa. -->
+    <div class="chart-grid full">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Escalado errado (N2) — por mês
+              <span class="kpi-info" tabindex="0" data-tip="<b>A evolução do escalonamento indevido, mês a mês, desde que o campo existe.</b> Cada coluna é um mês, partida em <b>escalado errado</b> (vermelho) e <b>escalado certo</b> (verde); a linha âmbar, no eixo da direita, é a <b>taxa</b>.<br><br><b>Este card é o único da aba que não segue a barra de filtros.</b> Ele ignora o período, o formulário, o analista e o status, de propósito: é o histórico inteiro, que vive numa tabela própria justamente para não desaparecer quando o mês sai da janela de 100 dias dos tickets. Mudar os filtros acima não mexe nele — isso não é defeito.<br><br><b>A cobertura é a chave da leitura.</b> A taxa é sobre os tickets <b>respondidos</b>, e a proporção de tickets de N2 que respondem o campo saiu de <b>0,2% em abril</b> para <b>97% em dezembro</b>. Ou seja: em mês antigo a taxa mede “quem lembrava de marcar”, não o mês; em dezembro ela já é censo. Comparar abril com dezembro e concluir que o escalonamento errado disparou seria ler errado — o que disparou foi o preenchimento. Cada mês mostra a sua cobertura no tooltip.<br><br><b>Leia com estes limites:</b><br>• Ponto em <b>triângulo</b> = mês com menos de 10 respostas <i>ou</i> com cobertura abaixo de 20%: a taxa ali é frágil, olhe a barra.<br>• O <b>último mês é parcial</b> (vai até o dia do último sync) — o tooltip diz até quando.<br>• O mês é o de <b>criação</b> do ticket, sempre: aqui não existe o modo Fechamento.<br>• <b>Não</b> há como saber QUEM escalou (o ticket não guarda o analista de origem). O card mede volume e taxa, nunca pessoas.">i</span>
+            </div>
+            <div class="card-subtitle" id="subTktEscaladoMes">Histórico completo, mês a mês — este card <b>não</b> segue o período nem os filtros da barra</div>
+          </div>
+        </div>
+        <div class="chart-wrap tall"><canvas id="chartTktEscaladoMes"></canvas></div>
+        <div class="dist-stats" id="statsTktEscaladoMes"></div>
+      </div>
+    </div>
+
     <div class="chart-grid two-one">
       <div class="card analista-hide">
         <div class="card-header">
@@ -970,11 +990,11 @@
   </div>
 </div>
 
-<script src="js/config.js?v=119"></script>
-<script src="js/kpis.js?v=119"></script>
-<script src="js/cache.js?v=119"></script>
-<script src="js/api.js?v=119"></script>
-<script src="js/app.js?v=119"></script>
+<script src="js/config.js?v=120"></script>
+<script src="js/kpis.js?v=120"></script>
+<script src="js/cache.js?v=120"></script>
+<script src="js/api.js?v=120"></script>
+<script src="js/app.js?v=120"></script>
 <script>
   /* Alternador de tema — escreve data-theme no <html>, persiste em localStorage
      e avisa o app (onThemeChange) para re-renderizar os gráficos. */

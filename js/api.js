@@ -216,6 +216,10 @@ const API = (() => {
   // Lista os tickets de UM peso que levaram mais de 30 dias (modal da coluna "Passaram de 30d").
   const ticketsVidaLonga      = (f, peso) =>
     _rpc("tickets_vida_longa", { ..._tktParams(f), p_peso: peso }).then((d) => d || []);
+  // Histórico mensal de "Escalado errado": tabela própria, FORA da janela de JANELA_DIAS e
+  // independente de período/filtros — por isso não passa por _tktParams nem pela RPC do
+  // painel. São ~12 linhas (1 por mês), 1 request, já etiquetado por versao_dados.
+  const ticketsEscaladoMes    = ()  => tabelaCacheada("agg_tickets_escalado_mes");
 
   // CARGA CORE (login): só o essencial da Performance (a seção padrão) — 3 tabelas em vez
   // de 9. As demais seções (Ranking/Bot/Reincidência/Auditoria) carregam SOB DEMANDA via
@@ -261,6 +265,7 @@ const API = (() => {
     tmaDistAnalistaPeriodo, cliente,
     limparCache, estadoCache: () => cache.estado(),
     ticketsOpcoes, ticketsPainel, ticketsSlaEstourado, ticketsVidaLonga,
+    ticketsEscaladoMes,
     // modo analista
     meuPerfil, carregarTudoAnalista, categoriasPeriodoAnalista,
     chatsHoraPeriodoAnalista, meuRankingPeriodo,

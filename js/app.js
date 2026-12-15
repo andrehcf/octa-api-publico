@@ -251,10 +251,17 @@
       // sempre ACIMA. Com duas ou mais, mantém o alternado — que é o que impede os números
       // de se encavalarem quando as séries se aproximam.
       const umaLinha = chart.data.datasets.filter((_, di) => ehLinha(di)).length === 1;
+      // `halo` (opt-in) contorna o número antes de pintá-lo. Serve para gráfico misto em que
+      // a linha passa POR DENTRO das barras: sem ele, a taxa em âmbar escuro cai sobre o
+      // verde da barra e quase some. Os gráficos de uma série só não passam `halo` e seguem
+      // desenhando exatamente como antes.
+      const halo = opcoes && opcoes.halo;
       const ctx = chart.ctx;
       ctx.save();
       ctx.font = "700 10px system-ui, -apple-system, sans-serif";
       ctx.textAlign = "center";
+      ctx.lineJoin = "round";
+      ctx.miterLimit = 2;
       chart.data.datasets.forEach((ds, di) => {
         const meta = chart.getDatasetMeta(di);
         if (!meta || meta.hidden || !meta.data) return;
@@ -269,7 +276,14 @@
           // sairia do gráfico e pisaria na legenda — então ele desce para dentro.
           const cima = acima && (pt.y - 12) > chart.chartArea.top;
           ctx.textBaseline = cima ? "bottom" : "top";
-          ctx.fillText(fmt(v), pt.x, pt.y + (cima ? -7 : 9));
+          const txt = fmt(v);
+          const y = pt.y + (cima ? -7 : 9);
+          if (halo) {
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = halo;
+            ctx.strokeText(txt, pt.x, y);
+          }
+          ctx.fillText(txt, pt.x, y);
         });
       });
       ctx.restore();
@@ -1282,6 +1296,14 @@
     renderTktServico(painel.por_servico, t);
     // Escalado errado: taxa de escalonamento indevido do N1 p/ o N2 (campo manual, nov/2026)
     renderTktEscalado(painel.por_escalado, painel.escalado_cobertura, t);
+    // O MESMO campo, mês a mês e desde o começo: tabela própria, logo não depende do período
+    // nem dos filtros — busca 1× por sessão em vez de entrar no fluxo que refaz a cada filtro.
+    // O `= null` no catch é para uma falha de rede não deixar o card morto o resto da sessão.
+    if (!estado.tktEscMes) {
+      estado.tktEscMes = API.ticketsEscaladoMes()
+        .then((rows) => { renderTktEscaladoMes(rows || []); return rows; })
+        .catch((e) => { console.error(e); estado.tktEscMes = null; renderTktEscaladoMes(null); });
+    }
 
     // Ranking de analistas
     $("tabelaTktRanking").querySelector("tbody").innerHTML = ranking.map((r) => `
@@ -1776,6 +1798,163 @@
         // de "0,0%" só suja o gráfico e briga com o número da barra, que ali é o que
         // interessa. String vazia = o plugin não escreve nada (a linha continua inteira).
         o.plugins.rotuloPontos = { maxPontos: 20,
+          fmt: (v) => (v > 0 ? KPIS.fmtPct(v, v < 10 ? 1 : 0) : "") };
+        return o;
+      })(),
+      plugins: [rotuloDentroBarra, rotuloPontos],
+    });
+  }
+
+  // ── Escalado errado por MÊS (histórico completo, fora da janela) ──
+  // Mesmo campo do card de cima, outra fonte e outra pergunta. O de cima responde "como está
+  // a semana que eu filtrei"; este responde "o que mudou de mês para mês desde que o campo
+  // existe" — e para isso não pode depender nem da janela de JANELA_DIAS da tabela-fato (o mês
+  // cairia fora dela ao envelhecer, nov/2026 inclusive) nem dos filtros da barra. Por isso lê
+  // agg_tickets_escalado_mes, uma tabela própria de ~12 linhas, e é o ÚNICO card da aba que
+  // ignora período e filtros — o subtítulo e o tooltip precisam dizer isso, senão o primeiro
+  // filtro que não mexer no gráfico vira suspeita de bug.
+  //
+  // A COBERTURA (respondidos ÷ tickets dos formulários que usam o campo) pesa tanto quanto a
+  // taxa: foi de 0,2 por cento em abr/2026 a 97 em dez/2026. Sem ela na tela, abril (0 por
+  // cento de erro) vira "antes era melhor", quando antes era só ninguém marcando. Daí o 2º
+  // critério de triângulo: out/2026 tem 19 respostas (passa em ESCALADO_N_MIN) e 4 por cento
+  // de cobertura (não passa em ESC_COB_MIN) — a taxa dele ainda não vale como retrato do mês.
+  const ESC_MES_MAX = 12;   // meses no eixo: a tabela guarda tudo, o eixo é que não cabe
+  const ESC_COB_MIN = 20;   // cobertura (%) abaixo da qual a taxa do mês é amostra, não retrato
+
+  function renderTktEscaladoMes(linhas) {
+    if (!$("chartTktEscaladoMes")) return;
+    const stats = $("statsTktEscaladoMes");
+    const int = (x) => KPIS.fmtInt(x || 0);
+    const vazio = (msg) => {
+      novoChart("chartTktEscaladoMes", {
+        type: "bar", data: { labels: [], datasets: [] },
+        options: { responsive: true, maintainAspectRatio: false,
+                   plugins: { legend: { display: false }, tooltip: { enabled: false } },
+                   scales: { x: { display: false }, y: { display: false } } },
+      });
+      if (stats) stats.textContent = msg;
+    };
+
+    // null = a leitura da tabela falhou (rede/RLS). Difere de [] (tabela vazia), que é um
+    // estado legítimo — e de undefined, que aqui não acontece: a fonte é uma tabela, não uma
+    // chave nova dentro de um JSON em cache.
+    if (linhas === null) {
+      vazio("Não consegui carregar o histórico mensal — recarregue a página (Ctrl+F5).");
+      return;
+    }
+    const todos = (linhas || []).slice()
+      .sort((a, b) => (a.mes < b.mes ? -1 : a.mes > b.mes ? 1 : 0));
+    const ms = todos.slice(-ESC_MES_MAX);
+    if (!ms.length) {
+      vazio("Ainda não há nenhum mês com \"Escalado errado\" respondido — o campo é opcional e começou a ser usado em nov/2026.");
+      return;
+    }
+
+    const taxa = (r) => {
+      const n = Number(r.respondidos) || 0;
+      return n ? 100 * (Number(r.sim) || 0) / n : 0;
+    };
+    const cob = (r) => {
+      const n = Number(r.nos_forms) || 0;
+      return n ? 100 * (Number(r.respondidos) || 0) / n : 0;
+    };
+    const baixa = (r) => (Number(r.respondidos) || 0) < ESCALADO_N_MIN || cob(r) < ESC_COB_MIN;
+    // Último dia do mês: dia 0 do mês SEGUINTE. Como `m` já vem 1-based do ISO, Date.UTC(a, m, 0)
+    // é exatamente isso, e o UTC evita o fuso mexer na virada.
+    const fimDoMes = (iso) => {
+      const [a, m] = iso.split("-").map(Number);
+      return new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10);
+    };
+    // `ate` vem da RPC/tabela (o sync carimba o dia que o mês cobre): no mês corrente é o dia
+    // do último sync. É o que deixa escrever "parcial" sem adivinhar pela data do navegador.
+    const parcial = (r) => !!r.ate && r.ate < fimDoMes(r.mes);
+    const titulo = (r) => KPIS.fmtMes(r.mes)
+      + (parcial(r) ? ` — parcial, até ${KPIS.fmtDiaCurto(r.ate)}` : "");
+
+    const ult = ms[ms.length - 1];
+    const forms = Array.isArray(ult.forms) ? ult.forms : [];
+    if (stats) {
+      stats.innerHTML = `<b>${KPIS.fmtMes(ult.mes)}</b>`
+        + (parcial(ult) ? ` (parcial, até ${KPIS.fmtDiaCurto(ult.ate)})` : "")
+        + `: escalonamento indevido em <b>${int(ult.sim)}</b> de <b>${int(ult.respondidos)}</b> `
+        + `respondidos (<b>${KPIS.fmtPct(taxa(ult), 1)}</b>) · campo respondido em `
+        + `<b>${KPIS.fmtPct(cob(ult), 1)}</b> dos <b>${int(ult.nos_forms)}</b> tickets dos `
+        + `formulários que o usam · série de ${ms.length} ${ms.length === 1 ? "mês" : "meses"} `
+        + `(${KPIS.fmtMes(ms[0].mes)} → ${KPIS.fmtMes(ult.mes)})`
+        + (forms.length ? ` · ${forms.map(esc).join(" · ")}` : "");
+    }
+
+    const maxPct = ms.reduce((a, r) => Math.max(a, taxa(r)), 0);
+
+    novoChart("chartTktEscaladoMes", {
+      type: "bar",
+      data: {
+        labels: ms.map((r) => KPIS.fmtMes(r.mes)),
+        datasets: [
+          // 0 → null: barra de altura zero não tem número para mostrar, e o rótulo "0"
+          // empilhado em cima do outro segmento só suja a leitura.
+          { label: "Escalado errado", data: ms.map((r) => Number(r.sim) || null),
+            backgroundColor: COR_ESC_SIM, borderRadius: 4, maxBarThickness: 46 },
+          { label: "Escalado certo", data: ms.map((r) => Number(r.nao) || null),
+            backgroundColor: COR_ESC_NAO, borderRadius: 4, maxBarThickness: 46 },
+          // Linha por ÚLTIMO no array: em gráfico misto o último dataset desenha por cima.
+          { label: "Taxa", type: "line", yAxisID: "y1", data: ms.map(taxa),
+            borderColor: COR_ESC_TAXA, backgroundColor: COR_ESC_TAXA,
+            borderWidth: 2, tension: 0.3,
+            pointStyle: ms.map((r) => (baixa(r) ? "triangle" : "circle")),
+            pointRadius: ms.map((r) => (baixa(r) ? 6 : 3)) },
+        ],
+      },
+      options: (() => {
+        const o = opts({
+          x: { stacked: true, grid: { color: GRID }, ticks: { color: CHART_TEXT, font: { size: 11 } } },
+          // grace maior que os 18 por cento do card de cima: aqui a barra é o volume de um MÊS
+          // inteiro e encostava no topo.
+          y: { stacked: true, beginAtZero: true, grace: "30%", position: "left",
+               grid: { color: GRID }, ticks: { precision: 0, color: CHART_TEXT } },
+          // Fator 1,15 (o card de cima usa 1,4) para jogar a linha da taxa para a FAIXA ALTA
+          // do gráfico, acima do topo das barras. Com folga grande aqui, a linha cruzava por
+          // dentro da barra e o rótulo da taxa brigava pixel a pixel com o número do segmento
+          // ("6,6%" em cima do "99"). Com 1,15 o mês de taxa máxima encosta no topo e as duas
+          // leituras ficam em faixas separadas: barras embaixo, taxa em cima.
+          y1: { position: "right", beginAtZero: true,
+                suggestedMax: Math.min(100, Math.max(10, Math.ceil(maxPct * 1.15))),
+                grid: { display: false },
+                ticks: { color: COR_ESC_TAXA, font: { size: 10 }, callback: (v) => `${v}%` } },
+        }, true);
+        // Legenda NATIVA (sem generateLabels próprio) — então o `color` de labels basta e
+        // acompanha o tema; com gerador próprio seria preciso fontColor por item.
+        o.plugins.legend = { display: true, position: "top",
+          labels: { boxWidth: 12, color: CHART_TEXT, font: { size: 11 } } };
+        o.plugins.tooltip = {
+          mode: "index", intersect: false,
+          callbacks: {
+            title: (items) => titulo(ms[items[0].dataIndex]),
+            label: (c) => (c.dataset.yAxisID === "y1"
+              ? `Taxa: ${KPIS.fmtPct(c.parsed.y || 0, 1)}`
+              : `${c.dataset.label}: ${KPIS.fmtInt(c.parsed.y || 0)}`),
+            afterBody: (items) => {
+              const r = ms[items[0].dataIndex];
+              const l = [
+                `Respondidos: ${int(r.respondidos)} de ${int(r.nos_forms)} tickets dos formulários que usam o campo`,
+                `Cobertura: ${KPIS.fmtPct(cob(r), 1)}`,
+              ];
+              if ((Number(r.respondidos) || 0) < ESCALADO_N_MIN) {
+                l.push(`⚠ amostra pequena (${int(r.respondidos)}): a taxa pula com 1 ticket`);
+              }
+              if (cob(r) < ESC_COB_MIN) {
+                l.push("⚠ cobertura baixa: a taxa mede quem respondeu, não o mês inteiro");
+              }
+              return l;
+            },
+          },
+        };
+        // Taxa ZERO não ganha rótulo (fileira de "0,0%" nos meses antigos só suja e briga com
+        // o número da barra, que ali é o que interessa). String vazia = o plugin não escreve.
+        // `halo`: aqui a barra é o volume do MÊS e sobe muito, então a linha passa por dentro
+        // dela — sem o contorno, o âmbar escuro em cima do verde fica ilegível.
+        o.plugins.rotuloPontos = { maxPontos: 20, halo: "rgba(255,255,255,.92)",
           fmt: (v) => (v > 0 ? KPIS.fmtPct(v, v < 10 ? 1 : 0) : "") };
         return o;
       })(),
